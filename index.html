@@ -3958,14 +3958,17 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
     }
     // data.gov.sg dataset download: initiate, then poll until the signed file URL is ready
     async function fetchLandUse() {
+      // GeoJSON/KML datasets skip initiate-download (data.gov.sg docs): poll directly
       const base = `https://api-open.data.gov.sg/v1/public/api/datasets/${LU_DATASET}`;
-      await fetch(`${base}/initiate-download`).catch(() => null);
       for (let k = 0; k < 20; k++) {
-        const j = await (await fetch(`${base}/poll-download`)).json();
+        const r = await fetch(`${base}/poll-download`);
+        if (!r.ok) throw new Error('poll HTTP ' + r.status);
+        const j = await r.json();
+        if (j && j.code && j.code !== 0) throw new Error(j.errMsg || ('code ' + j.code));
         const url = j && j.data && j.data.url;
         if (url) {
           const z = await fetch(url);
-          if (!z.ok) throw new Error('HTTP ' + z.status);
+          if (!z.ok) throw new Error('file HTTP ' + z.status);
           return unzipGeoJSON(await z.arrayBuffer());
         }
         await new Promise(r => setTimeout(r, 2500));
@@ -4041,7 +4044,8 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
         catch (e) {
           mapSt.land = false; setPressed('btn-map-land', false);
           try { mapSt.map.setLayoutProperty('landuse-fill', 'visibility', 'none'); } catch (e2) {}
-          setMapStatus(mapT('landErr'), false); setTimeout(() => setMapStatus(''), 6000); return;
+          console.error('land use:', e);
+          setMapStatus(mapT('landErr') + ' — ' + e.message, false); setTimeout(() => setMapStatus(''), 9000); return;
         }
       }
       mapSt.landKey = ''; updateLandUse();
