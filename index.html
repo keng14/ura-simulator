@@ -272,6 +272,7 @@
           <span class="hidden sm:inline text-[11px] font-semibold text-slate-700 dark:text-slate-200" data-i18n="lblSun">Sun</span>
           <input type="range" id="sunHour" min="7" max="19" step="0.25" value="15" oninput="setSunHour(this.value)" class="w-20 sm:w-32">
           <span id="val-sun" class="text-[11px] font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-300 w-10 text-right">15:00</span>
+          <button type="button" onclick="toggleWind()" id="btn-wind-bar" aria-pressed="false" class="min-h-[30px] px-2.5 rounded-xl bg-white/70 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition" data-i18n="btnWind">Wind</button>
           <button type="button" onclick="toggleSunPlay()" id="btn-sun-play" aria-pressed="false" class="min-h-[30px] px-2.5 rounded-xl bg-white/70 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition" data-i18n="btnSunPlay">▶ Play day</button>
         </div>
 
@@ -2322,8 +2323,7 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.rotate(ang);
-      ctx.fillStyle = '#e11d48';
-      ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(6, 5); ctx.lineTo(0, 1); ctx.lineTo(-6, 5); ctx.closePath(); ctx.fill();
+      drawSplitArrow(ctx, 16, isDark ? '#f1f5f9' : '#0f172a');
       ctx.rotate(-ang);
       ctx.fillStyle = isDark ? '#f1f5f9' : '#0f172a';
       ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -2342,7 +2342,7 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
     const SG_LAT = 1.35 * Math.PI / 180;
 
     // Sun study: sun path arc, current-sun marker, day playback, wind-flow streaks.
-    let sunPathGroup = null, sunMarker = null, windGroup = null, windStreaks = null, windArrow = null, northGroup = null;
+    let sunPathGroup = null, sunMarker = null, windGroup = null, windStreaks = null, windChevrons = null, windHeadPos = null, windArrow = null, northGroup = null;
     // Ground compass: a north arrow and "N" just outside the plot, turned to true north for the current front bearing
     function buildNorthArrow() {
       if (!northGroup) return;
@@ -2351,19 +2351,28 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
       const n = worldToLocal(0, 1);
       const R = Math.hypot(state.plotWidth, state.plotDepth) / 2 + 12;
       const dir = new THREE.Vector3(n[0], 0, n[1]).normalize();
-      const base = dir.clone().multiplyScalar(R - 6).setY(0.3);
-      const arrow = new THREE.ArrowHelper(dir, base, 9, 0xe11d48, 3.5, 2.6);
-      arrow.traverse(o => { o.raycast = () => {}; });
-      northGroup.add(arrow);
-      const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+      // Flat ground compass plate (ring + split arrow + N), canvas-up = true north
+      const cv = document.createElement('canvas'); cv.width = cv.height = 256;
       const g = cv.getContext('2d');
-      g.fillStyle = '#e11d48'; g.beginPath(); g.arc(32, 32, 28, 0, Math.PI * 2); g.fill();
-      g.fillStyle = '#fff'; g.font = 'bold 36px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('N', 32, 34);
+      g.fillStyle = 'rgba(255,255,255,0.88)'; g.beginPath(); g.arc(128, 136, 100, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#0f172a'; g.lineWidth = 5; g.stroke();
+      g.save(); g.translate(128, 136); drawSplitArrow(g, 78, '#0f172a'); g.restore();
+      g.fillStyle = '#0f172a'; g.font = 'bold 46px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('N', 128, 22);
       const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
-      sp.scale.set(5, 5, 1); sp.position.copy(dir.clone().multiplyScalar(R + 6)).setY(2.5);
-      sp.raycast = () => {};
-      northGroup.add(sp);
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(15, 15), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+      plate.rotation.x = -Math.PI / 2; plate.raycast = () => {};
+      const holder = new THREE.Group(); holder.add(plate);
+      holder.rotation.y = Math.atan2(-dir.x, -dir.z);
+      holder.position.copy(dir.clone().multiplyScalar(R + 2)).setY(0.35);
+      northGroup.add(holder);
+    }
+    // Split-arrow north symbol: left half solid, right half outlined (origin = centre, tip up)
+    function drawSplitArrow(c, h, ink) {
+      const w = h * 0.42, tip = [0, -h], bl = [-w, h * 0.55], br = [w, h * 0.55], nt = [0, h * 0.2];
+      c.save(); c.lineWidth = Math.max(1, h / 14); c.strokeStyle = ink; c.fillStyle = ink; c.lineJoin = 'round';
+      c.beginPath(); c.moveTo(...tip); c.lineTo(...bl); c.lineTo(...nt); c.closePath(); c.fill();
+      c.beginPath(); c.moveTo(...tip); c.lineTo(...br); c.lineTo(...nt); c.closePath(); c.stroke();
+      c.restore();
     }
     let sunPlaying = false, lastFrameMs = 0;
     let windPos = null, windHeads = null, windSpeeds = null, windBox = null, windHist = null, windCol = null, windVel = null;
@@ -2378,11 +2387,20 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
       const R = sunPathRadius();
       const pts = [];
       for (let h = 7; h <= 20; h += 0.25) pts.push(sunDirection(h, state.sunDecl).multiplyScalar(R));
-      const line = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.75 })
-      );
-      sunPathGroup.add(line);
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 120, 0.55, 6);
+      const pa = tube.attributes.position, col = new Float32Array(pa.count * 3), lo = new THREE.Color(0xf97316), hi = new THREE.Color(0xfde047);
+      for (let i = 0; i < pa.count; i++) { // low sun = orange, high sun = yellow
+        const c = lo.clone().lerp(hi, Math.min(1, pa.getY(i) / (R * 0.7))); col.set([c.r, c.g, c.b], i * 3);
+      }
+      tube.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const ribbon = new THREE.Mesh(tube, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8 }));
+      ribbon.raycast = () => {};
+      sunPathGroup.add(ribbon);
+      const hrs = [];
+      for (let h = 8; h <= 19; h++) hrs.push(sunDirection(h, state.sunDecl).multiplyScalar(R));
+      const dots = new THREE.Points(new THREE.BufferGeometry().setFromPoints(hrs), new THREE.PointsMaterial({ color: 0xfff7ed, size: 5, sizeAttenuation: false }));
+      dots.raycast = () => {};
+      sunPathGroup.add(dots);
     }
 
     // Wind blows FROM the bearing; with north = -Z and east = +X this is the travel direction
@@ -2462,6 +2480,12 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
       windStreaks = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false }));
       windStreaks.frustumCulled = false;
       windGroup.add(windStreaks);
+      windHeadPos = new Float32Array(WIND_N * 12);
+      const hgeo = new THREE.BufferGeometry();
+      hgeo.setAttribute('position', new THREE.BufferAttribute(windHeadPos, 3));
+      windChevrons = new THREE.LineSegments(hgeo, new THREE.LineBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.9, depthWrite: false }));
+      windChevrons.frustumCulled = false;
+      windGroup.add(windChevrons);
       const dir = windVector();
       const origin = dir.clone().multiplyScalar(-(B + 6)); origin.y = 2;
       windArrow = new THREE.ArrowHelper(dir, origin, 14, 0x0891b2, 4, 2.5);
@@ -2488,6 +2512,15 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
       }
       windStreaks.geometry.attributes.position.needsUpdate = true;
       windStreaks.geometry.attributes.color.needsUpdate = true;
+      for (let i = 0; i < WIND_N; i++) { // chevron: head + two swept-back wings
+        const h = i * WIND_TR * 3;
+        let dx = windHist[h] - windHist[h + 3], dz = windHist[h + 2] - windHist[h + 5];
+        const m = Math.hypot(dx, dz) || 1; dx /= m; dz /= m;
+        const L = 1.1, o = i * 12, x = windHist[h], y = windHist[h + 1], z = windHist[h + 2];
+        windHeadPos.set([x, y, z, x - dx * L - dz * L * 0.55, y, z - dz * L + dx * L * 0.55,
+                         x, y, z, x - dx * L + dz * L * 0.55, y, z - dz * L - dx * L * 0.55], o);
+      }
+      windChevrons.geometry.attributes.position.needsUpdate = true;
     }
 
     function stepWind(dt) {
@@ -2823,6 +2856,13 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
       sunPathGroup = new THREE.Group(); scene.add(sunPathGroup);
       sunMarker = new THREE.Mesh(new THREE.SphereGeometry(1.8, 16, 12), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
       sunMarker.raycast = () => {};
+      const hc = document.createElement('canvas'); hc.width = hc.height = 64;
+      const hx = hc.getContext('2d'), hg = hx.createRadialGradient(32, 32, 2, 32, 32, 32);
+      hg.addColorStop(0, 'rgba(253,224,71,.95)'); hg.addColorStop(.35, 'rgba(251,146,60,.45)'); hg.addColorStop(1, 'rgba(251,146,60,0)');
+      hx.fillStyle = hg; hx.fillRect(0, 0, 64, 64);
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(hc), transparent: true, depthWrite: false }));
+      halo.scale.setScalar(16); halo.raycast = () => {};
+      sunMarker.add(halo);
       scene.add(sunMarker);
       windGroup = new THREE.Group(); scene.add(windGroup);
       northGroup = new THREE.Group(); scene.add(northGroup);
@@ -3522,7 +3562,7 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
           'fill-extrusion-color': ['case', ['==', ['get', 'over'], 1], '#f43f5e', '#06b6d4'],
           'fill-extrusion-height': ['get', 'top'],
           'fill-extrusion-base': ['get', 'base'],
-          'fill-extrusion-opacity': 0.85
+          'fill-extrusion-opacity': state.displayMode3D === 'xray' ? 0.5 : 0.95
         }
       });
     }
@@ -3993,15 +4033,38 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
       try {
         setMapStatus(mapT('landLoad'));
         const gj = /\.zip$/i.test(f.name) ? await unzipGeoJSON(await f.arrayBuffer()) : JSON.parse(await f.text());
-        setLandFromGeoJSON(gj);
+        mapSt.landTilesMode = false;
+        mapSt.landTilesMode = false; setLandFromGeoJSON(gj);
         setMapStatus('');
         await toggleMapLand(true);
       } catch (e) {
         console.error('land file:', e); setMapStatus(mapT('landErr') + ' — ' + e.message, false); setTimeout(() => setMapStatus(''), 9000);
       } finally { input.value = ''; }
     }
+    // Bundled tiles (data/landuse/<lng/0.05>_<lat/0.05>.json): load only the 3x3 tiles around the site
+    function landTileKeys() {
+      const cx = Math.floor(state.siteLng / 0.05), cy = Math.floor(state.siteLat / 0.05), ks = [];
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) ks.push((cx + i) + '_' + (cy + j));
+      return ks;
+    }
+    async function ensureLandTiles() {
+      const cache = mapSt.tileCache || (mapSt.tileCache = {}), ks = landTileKeys();
+      let found = false;
+      await Promise.all(ks.map(async k => {
+        if (!(k in cache)) {
+          try { const r = await fetch(`data/landuse/${k}.json`); cache[k] = r.ok ? (await r.json()).features : null; } catch (e) { cache[k] = null; }
+        }
+        if (cache[k]) found = true;
+      }));
+      if (!found && !Object.values(cache).some(Boolean)) return false;
+      setLandFromGeoJSON({ features: ks.flatMap(k => cache[k] || []) });
+      mapSt.tileSig = ks.join();
+      mapSt.landTilesMode = true;
+      return true;
+    }
     async function loadLandUse() {
       if (mapSt.landData) return mapSt.landData;
+      if (await ensureLandTiles()) return mapSt.landData;
       if (mapSt.landLoading) return mapSt.landLoading;
       mapSt.landLoading = (async () => {
         return setLandFromGeoJSON(await fetchLandUse());
@@ -4019,6 +4082,7 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
     function updateLandUse() {
       const m = mapSt.map; if (!mapSt.ready || !m || !m.getSource('landuse')) return;
       if (!mapSt.land || !mapSt.landData) { setLandZone(null, null); return; }
+      if (mapSt.landTilesMode && landTileKeys().join() !== mapSt.tileSig) { mapSt.tileSig = landTileKeys().join(); ensureLandTiles().then(() => { mapSt.landKey = ''; updateLandUse(); }); }
       const lat = state.siteLat, lng = state.siteLng;
       const key = lat.toFixed(6) + ',' + lng.toFixed(6);
       if (key === mapSt.landKey) return;
@@ -4342,12 +4406,12 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
     function toggleWind(force) {
       state.windOn = typeof force === 'boolean' ? force : !state.windOn;
       if (windGroup) windGroup.visible = state.windOn;
-      const btn = document.getElementById('btn-wind');
-      if (btn) {
+      for (const id of ['btn-wind', 'btn-wind-bar']) {
+        const btn = document.getElementById(id); if (!btn) continue;
         btn.setAttribute('aria-pressed', String(state.windOn));
-        btn.className = state.windOn
-          ? 'min-h-[30px] px-3 rounded-full border text-[11px] font-semibold transition bg-cyan-500 border-cyan-500 text-white'
-          : 'min-h-[30px] px-3 rounded-full border text-[11px] font-semibold transition bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200';
+        btn.className = (id === 'btn-wind' ? 'min-h-[30px] px-3 rounded-full border text-[11px] font-semibold transition ' : 'min-h-[30px] px-2.5 rounded-xl border text-[11px] font-semibold transition ') + (state.windOn
+          ? 'bg-cyan-500 border-cyan-500 text-white'
+          : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200');
       }
     }
     function setWindBearing(v) {
@@ -5072,7 +5136,7 @@ function buildExportMetadata({ generatedAt = new Date().toISOString() } = {}) {
       // Default opening setup: light theme, 3D massing, X-Ray, all inspector sections collapsed
       if (state.theme !== 'light') toggleTheme();
       setViewMode('3d');
-      setDisplayMode3D('xray'); syncWindUI(); toggleWind(false);
+      setDisplayMode3D('rendered'); syncWindUI(); toggleWind(false);
       ['acc-1', 'acc-2', 'acc-3', 'acc-4', 'acc-5', 'acc-6'].forEach(id => {
         if (!document.getElementById(id).classList.contains('hidden')) toggleAccordion(id);
       });
